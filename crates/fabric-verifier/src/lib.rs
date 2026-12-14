@@ -1,6 +1,7 @@
 pub mod control_plane;
 pub mod data_plane;
 pub mod drift;
+pub mod report;
 
 use clab_runner::ClabRunner;
 use colored::Colorize;
