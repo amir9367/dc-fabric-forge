@@ -25,6 +25,13 @@ pub struct BgpNeighborState {
     pub session_state: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LldpNeighbor {
+    pub local_interface: String,
+    pub remote_system_name: String,
+    pub remote_port_id: String,
+}
+
 #[derive(Clone)]
 pub struct SrlClient {
     url: String,
@@ -296,6 +303,97 @@ impl SrlClient {
         vnis.sort_unstable();
         Ok(vnis)
     }
+
+    /// Queries discovered LLDP neighbors from `/system/lldp/interface[name=*]`.
+    pub async fn get_lldp_neighbors(&self) -> Result<Vec<LldpNeighbor>, SrlError> {
+        let res = self.get_state(&["/system/lldp/interface[name=*]"]).await?;
+        let mut out = Vec::new();
+        let Some(root) = res.first() else {
+            return Ok(out);
+        };
+        let list = root
+            .get("srl_nokia-lldp:interface")
+            .or_else(|| root.get("interface"))
+            .and_then(|v| v.as_array())
+            .or_else(|| {
+                root.as_object()
+                    .and_then(|obj| obj.values().find_map(|v| v.as_array()))
+            })
+            .or_else(|| root.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        for intf in list {
+            let Some(local_if) = intf.get("name").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let neighbors = intf
+                .get("neighbor")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            for nb in neighbors {
+                let sys = nb
+                    .get("system-name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let port = nb
+                    .get("port-id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                if !sys.is_empty() {
+                    out.push(LldpNeighbor {
+                        local_interface: local_if.to_string(),
+                        remote_system_name: sys,
+                        remote_port_id: port,
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Retrieves the SR Linux OS version string from `/system/information/version`.
+    pub async fn get_version(&self) -> Result<String, SrlError> {
+        let res = self.get_state(&["/system/information/version"]).await?;
+        let ver = res
+            .first()
+            .and_then(|v| {
+                v.as_str().or_else(|| {
+                    v.get("version")
+                        .and_then(|s| s.as_str())
+                        .or_else(|| v.pointer("/system/information/version").and_then(|s| s.as_str()))
+                })
+            })
+            .unwrap_or("unknown");
+        Ok(ver.to_string())
+    }
+
+    /// Exports the full running configuration JSON tree from the `running` datastore.
+    pub async fn get_full_running_config(&self) -> Result<Value, SrlError> {
+        let res = self.get_running(&["/"]).await?;
+        Ok(res.into_iter().next().unwrap_or(Value::Null))
+    }
+
+    /// Atomically enables or disables a list of interfaces inside a single candidate commit.
+    /// Used for automated link/spine failover chaos drills and remediation.
+    pub async fn set_interfaces_admin_state(
+        &self,
+        interfaces: &[String],
+        enable: bool,
+    ) -> Result<(), SrlError> {
+        let state = if enable { "enable" } else { "disable" };
+        let mut cmds = Vec::with_capacity(interfaces.len() + 2);
+        cmds.push("enter candidate".to_string());
+        for intf in interfaces {
+            cmds.push(format!("set / interface {intf} admin-state {state}"));
+        }
+        cmds.push("commit stay".to_string());
+        self.run_cli(&cmds).await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -366,5 +464,37 @@ mod tests {
         let ifs = client.get_interfaces_oper_state().await.unwrap();
         assert_eq!(ifs.get("system0").map(String::as_str), Some("up"));
         assert_eq!(ifs.get("ethernet-1/1").map(String::as_str), Some("up"));
+    }
+
+    #[tokio::test]
+    async fn parses_lldp_neighbors_from_jsonrpc() {
+        let server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/jsonrpc"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": [{
+                    "interface": [
+                        {
+                            "name": "ethernet-1/1",
+                            "neighbor": [
+                                { "system-name": "leaf-01", "port-id": "ethernet-1/1" }
+                            ]
+                        }
+                    ]
+                }]
+            })))
+            .mount(&server)
+            .await;
+
+        let client = SrlClient::new(format!("{}/jsonrpc", server.uri()), "admin", "NokiaSrl1!")
+            .unwrap();
+        let neighbors = client.get_lldp_neighbors().await.unwrap();
+        assert_eq!(neighbors.len(), 1);
+        assert_eq!(neighbors[0].local_interface, "ethernet-1/1");
+        assert_eq!(neighbors[0].remote_system_name, "leaf-01");
+        assert_eq!(neighbors[0].remote_port_id, "ethernet-1/1");
     }
 }
