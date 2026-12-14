@@ -118,6 +118,10 @@ enum Commands {
         wait_converge_secs: u64,
         #[arg(long)]
         json: Option<PathBuf>,
+        #[arg(long)]
+        junit: Option<PathBuf>,
+        #[arg(long)]
+        markdown_summary: Option<PathBuf>,
     },
     /// Generate As-Built Markdown documentation, Mermaid & Graphviz DOT topology diagrams
     Docs {
@@ -318,6 +322,8 @@ async fn main() -> Result<()> {
             skip_data_plane,
             wait_converge_secs,
             json,
+            junit,
+            markdown_summary,
         } => {
             let topo = if *from_netbox {
                 let nb = NetBoxClient::new(&cli.netbox_url, &cli.netbox_token)?;
@@ -347,6 +353,17 @@ async fn main() -> Result<()> {
             if let Some(json_path) = json {
                 std::fs::write(json_path, serde_json::to_string_pretty(&report)?)?;
                 println!("Saved JSON verification report to '{}'", json_path.display());
+            }
+            if let Some(junit_path) = junit {
+                std::fs::write(junit_path, report.to_junit_xml())?;
+                println!("Saved JUnit XML report to '{}'", junit_path.display());
+            }
+            if let Some(md_path) = markdown_summary {
+                std::fs::write(md_path, report.to_markdown_summary())?;
+                println!(
+                    "Saved Markdown verification summary to '{}'",
+                    md_path.display()
+                );
             }
 
             if !report.all_passed() {
