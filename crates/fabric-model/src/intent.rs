@@ -118,9 +118,10 @@ mod tests {
         let intent = FabricIntent::from_file(&intent_path).expect("intent/fabric.yaml must parse");
         assert_eq!(intent.spines.len(), 2);
         assert_eq!(intent.leafs.len(), 4);
-        assert_eq!(intent.hosts.len(), 4);
+        assert_eq!(intent.hosts.len(), 6);
         assert_eq!(intent.fabric_links.len(), 8);
-        assert_eq!(intent.tenants.len(), 1);
+        assert_eq!(intent.tenants.len(), 2);
         assert_eq!(intent.tenants[0].vlans.len(), 2);
+        assert_eq!(intent.tenants[1].vlans.len(), 1);
     }
 }

@@ -218,8 +218,8 @@ async fn full_e2e_seed_idempotency_compile_render_and_diff_pipeline() {
 
     // 2. First seed: populates NetBox from declarative intent
     let first = seed_netbox(&client, &intent).await.unwrap();
-    assert!(first.created > 50, "expected full DCIM/IPAM/VPN seed");
-    assert_eq!(first.cables_created, 12, "8 spine-leaf + 4 leaf-host cables");
+    assert!(first.created > 60, "expected full multi-tenant DCIM/IPAM/VPN seed");
+    assert_eq!(first.cables_created, 14, "8 spine-leaf + 6 leaf-host cables");
 
     // 3. Second seed: proves 100% idempotency (zero duplicate creates or cables)
     let second = seed_netbox(&client, &intent).await.unwrap();
@@ -233,29 +233,31 @@ async fn full_e2e_seed_idempotency_compile_render_and_diff_pipeline() {
 
     assert_eq!(topo.spines.len(), 2);
     assert_eq!(topo.leafs.len(), 4);
-    assert_eq!(topo.hosts.len(), 4);
-    assert_eq!(topo.links.len(), 12);
-    assert_eq!(topo.tenants.len(), 1);
-    assert_eq!(topo.tenants[0].mac_vrfs.len(), 2);
+    assert_eq!(topo.hosts.len(), 6);
+    assert_eq!(topo.links.len(), 14);
+    assert_eq!(topo.tenants.len(), 2);
 
     // Every spine peers with all 4 leafs (underlay + EVPN RR); every leaf peers with both spines
     for spine in &topo.spines {
         assert_eq!(spine.underlay_peers.len(), 4);
         assert_eq!(spine.overlay_peers.len(), 4);
     }
+    let mut total_access_ports = 0usize;
     for leaf in &topo.leafs {
         assert_eq!(leaf.underlay_peers.len(), 2);
         assert_eq!(leaf.overlay_peers.len(), 2);
-        assert_eq!(leaf.access_ports.len(), 1);
+        assert!(!leaf.access_ports.is_empty());
+        total_access_ports += leaf.access_ports.len();
     }
+    assert_eq!(total_access_ports, 6);
 
-    // 5. Render full Containerlab topology, 6 SR Linux configs, 4 host scripts, inventory & checksums
+    // 5. Render full Containerlab topology, 6 SR Linux configs, 6 host scripts, inventory & checksums
     let renderer = FabricRenderer::from_dir(workspace_root.join("templates")).unwrap();
     let bundle = renderer.render_bundle(&topo).unwrap();
     assert_eq!(
         bundle.files.len(),
-        13,
-        "1 clab yml + 2 spines + 4 leafs + 4 hosts + inventory.json + checksums.json"
+        15,
+        "1 clab yml + 2 spines + 4 leafs + 6 hosts + inventory.json + checksums.json"
     );
 
     let tmp = tempfile::tempdir().unwrap();
@@ -275,8 +277,12 @@ async fn full_e2e_seed_idempotency_compile_render_and_diff_pipeline() {
     let leaf03_cfg = &bundle.files["configs/leaf-03.cfg"];
     assert!(leaf03_cfg.contains("autonomous-system 65203"));
     assert!(leaf03_cfg.contains("network-instance bd-vlan10 interface ethernet-1/3.0"));
+    assert!(leaf03_cfg.contains("network-instance bd-vlan30 interface ethernet-1/4.0"));
     assert!(leaf03_cfg.contains("network-instance tenant-prod type ip-vrf"));
+    assert!(leaf03_cfg.contains("network-instance tenant-db type ip-vrf"));
     assert!(leaf03_cfg.contains("vxlan-interface 50001 ingress vni 50001"));
+    assert!(leaf03_cfg.contains("vxlan-interface 50002 ingress vni 50002"));
     assert!(leaf03_cfg.contains("vxlan-interface 10 ingress vni 10010"));
     assert!(leaf03_cfg.contains("vxlan-interface 20 ingress vni 10020"));
+    assert!(leaf03_cfg.contains("vxlan-interface 30 ingress vni 10030"));
 }
