@@ -2,6 +2,6 @@
 /generated
 .env
 *.clab.yml.bak
-clab-*
-.clab-*
+/clab-*
+/.clab-*
 **/*.rs.bk
