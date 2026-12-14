@@ -157,5 +157,46 @@ async fn verify_switch(sw: &SwitchNode, opts: &VerifyOptions) -> Vec<CheckResult
         }
     }
 
+    // 3. Verify physical LLDP neighbor adjacency matches NetBox cables
+    match client.get_lldp_neighbors().await {
+        Ok(lldp) => {
+            let mut mismatches = Vec::new();
+            for peer in &sw.underlay_peers {
+                let matched = lldp.iter().any(|n| {
+                    n.local_interface == peer.local_interface
+                        && (n.remote_system_name == peer.peer_name
+                            || n.remote_system_name.ends_with(&peer.peer_name))
+                });
+                if !matched {
+                    mismatches.push(format!("{}(expected {})", peer.local_interface, peer.peer_name));
+                }
+            }
+            checks.push(CheckResult {
+                suite: "control-plane".into(),
+                target: sw.name.clone(),
+                check: "lldp-cabling".into(),
+                passed: mismatches.is_empty(),
+                detail: if mismatches.is_empty() {
+                    format!(
+                        "{}/{} LLDP fabric adjacencies match NetBox cables",
+                        sw.underlay_peers.len(),
+                        sw.underlay_peers.len()
+                    )
+                } else {
+                    format!("LLDP mismatches: {}", mismatches.join(", "))
+                },
+            });
+        }
+        Err(e) => {
+            checks.push(CheckResult {
+                suite: "control-plane".into(),
+                target: sw.name.clone(),
+                check: "lldp-cabling".into(),
+                passed: false,
+                detail: e.to_string(),
+            });
+        }
+    }
+
     checks
 }
