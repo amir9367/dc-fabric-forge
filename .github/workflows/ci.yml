@@ -16,17 +16,22 @@ env:
 
 jobs:
   rust-test-and-build:
-    name: 1. Rust Workspace Tests & Release Build
+    name: 1. Rust Workspace Lint, Tests & Release Build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Rust stable toolchain
+      - name: Install Rust stable toolchain + clippy
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Cache Cargo registry & build artifacts
         uses: Swatinem/rust-cache@v2
+
+      - name: Run Clippy lints across workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run full workspace unit & E2E integration tests
         run: cargo test --workspace --verbose
@@ -45,7 +50,7 @@ jobs:
           retention-days: 7
 
   live-netbox-sot-e2e:
-    name: 2. Live NetBox 4.2 Seed, Render & Drift Check
+    name: 2. Live NetBox 4.2 Seed, Render, Docs & Drift Check
     runs-on: ubuntu-latest
     needs: rust-test-and-build
     steps:
@@ -82,10 +87,10 @@ jobs:
       - name: Verify zero drift against NetBox SoT
         run: ./bin/fabric-forge diff --templates templates --out generated --fail-on-diff
 
-      - name: Inspect rendered files
+      - name: Generate As-Built Markdown, Mermaid & Graphviz DOT documentation
         run: |
-          ls -la generated generated/configs generated/hosts
-          head -n 60 generated/topology.clab.yml
+          ./bin/fabric-forge docs --inventory generated/inventory.json --out generated/docs
+          cat generated/docs/AS_BUILT.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Dump NetBox logs on failure
         if: failure()
@@ -103,7 +108,7 @@ jobs:
           retention-days: 7
 
   live-containerlab-evpn-vxlan:
-    name: 3. Live Containerlab Nokia SR Linux EVPN-VXLAN Verification
+    name: 3. Live Containerlab Multi-Tenant EVPN-VXLAN & Chaos Verification
     runs-on: ubuntu-latest
     needs: [rust-test-and-build, live-netbox-sot-e2e]
     steps:
@@ -135,19 +140,52 @@ jobs:
           docker pull ghcr.io/nokia/srlinux:24.10.1
           docker pull ghcr.io/srl-labs/network-multitool:latest
 
-      - name: Deploy 10-node Spine-Leaf EVPN-VXLAN fabric in Containerlab
+      - name: Deploy 12-node Multi-Tenant EVPN-VXLAN fabric in Containerlab
         run: |
-          sudo -E ./bin/fabric-forge deploy \
+          sudo ./bin/fabric-forge deploy \
             --topology generated/topology.clab.yml \
             --inventory generated/inventory.json \
             --wait-secs 180
 
-      - name: Run automated control-plane, data-plane & SoT drift verification
+      - name: Run full control-plane, LLDP, multi-tenant data-plane & SoT drift verification
         run: |
           sudo ./bin/fabric-forge verify \
             --inventory generated/inventory.json \
             --wait-converge-secs 120 \
-            --json generated/verify-report.json
+            --json generated/verify-report.json \
+            --junit generated/junit.xml \
+            --markdown-summary generated/verify-summary.md
+
+      - name: Publish verification summary to GitHub Step Summary
+        if: always()
+        run: |
+          if [ -f generated/verify-summary.md ]; then
+            cat generated/verify-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Live Operational Status Dashboard
+        run: ./bin/fabric-forge status --inventory generated/inventory.json
+
+      - name: Concurrent Running-Config Backup across all 6 SR Linux switches
+        run: |
+          ./bin/fabric-forge backup --inventory generated/inventory.json --out generated/backups
+          ls -la generated/backups
+
+      - name: Export Live Prometheus Metrics (.prom)
+        run: |
+          ./bin/fabric-forge export-metrics --inventory generated/inventory.json --out generated/fabric.prom
+          head -n 40 generated/fabric.prom
+          grep -q "fabric_bgp_session_established" generated/fabric.prom
+
+      - name: Day-2 Concurrent JSON-RPC Config Push Sync
+        run: ./bin/fabric-forge push --out generated
+
+      - name: Automated Spine Failover Chaos Drill (isolate spine-02 -> verify ECMP -> restore)
+        run: |
+          sudo ./bin/fabric-forge chaos \
+            --inventory generated/inventory.json \
+            --spine spine-02 \
+            --settle-secs 12
 
       - name: Debug SR Linux state on failure
         if: failure()
@@ -158,12 +196,18 @@ jobs:
             docker exec clab-dc-fabric-$node sr_cli -c "show network-instance default protocols bgp neighbor" || true
           done
 
-      - name: Upload verification report
+      - name: Upload verification, metrics, docs & backup artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: fabric-verify-report
-          path: generated/verify-report.json
+          name: fabric-ci-reports
+          path: |
+            generated/verify-report.json
+            generated/junit.xml
+            generated/verify-summary.md
+            generated/fabric.prom
+            generated/backups/
+            generated/docs/
           if-no-files-found: ignore
           retention-days: 7
 
