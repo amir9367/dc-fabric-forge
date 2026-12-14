@@ -2,6 +2,7 @@ use anyhow::{bail, Context, Result};
 use clab_runner::ClabRunner;
 use clap::{Parser, Subcommand};
 use colored::Colorize;
+use fabric_docs::{generate_all_docs, write_docs};
 use fabric_model::{FabricIntent, FabricTopology};
 use fabric_verifier::{run_full_verification, VerifyOptions};
 use netbox_client::{compile_from_netbox, seed_netbox, NetBoxClient};
@@ -117,6 +118,15 @@ enum Commands {
         wait_converge_secs: u64,
         #[arg(long)]
         json: Option<PathBuf>,
+    },
+    /// Generate As-Built Markdown documentation, Mermaid & Graphviz DOT topology diagrams
+    Docs {
+        #[arg(long, default_value = "generated/inventory.json")]
+        inventory: PathBuf,
+        #[arg(long, default_value_t = false)]
+        from_netbox: bool,
+        #[arg(long, default_value = "generated/docs")]
+        out: PathBuf,
     },
     /// Destroy the Containerlab topology
     Destroy {
@@ -341,6 +351,36 @@ async fn main() -> Result<()> {
 
             if !report.all_passed() {
                 bail!("{} verification check(s) failed", report.failed);
+            }
+        }
+
+        Commands::Docs {
+            inventory,
+            from_netbox,
+            out,
+        } => {
+            let topo = if *from_netbox {
+                let nb = NetBoxClient::new(&cli.netbox_url, &cli.netbox_token)?;
+                compile_from_netbox(&nb, &cli.site).await?
+            } else {
+                let raw = std::fs::read_to_string(inventory).with_context(|| {
+                    format!(
+                        "failed to read '{}' — run `fabric-forge render` or pass `--from-netbox`",
+                        inventory.display()
+                    )
+                })?;
+                serde_json::from_str(&raw)?
+            };
+            let docs = generate_all_docs(&topo);
+            let files = write_docs(&docs, out)?;
+            println!(
+                "{} Generated {} As-Built documentation files in '{}':",
+                "OK".green().bold(),
+                files.len(),
+                out.display()
+            );
+            for p in files {
+                println!("   - {}", p.display());
             }
         }
 

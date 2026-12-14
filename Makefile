@@ -1,4 +1,4 @@
-.PHONY: help build test netbox-up netbox-down netbox-logs seed render diff deploy push verify destroy clean
+.PHONY: help build test netbox-up netbox-down netbox-logs seed render diff docs deploy push verify destroy clean
 
 NETBOX_COMPOSE := docker compose -f infra/netbox/docker-compose.yml
 
@@ -40,6 +40,9 @@ render:
 
 diff:
 	cargo run -p fabric-cli -- diff --templates templates --out generated
+
+docs:
+	cargo run -p fabric-cli -- docs --inventory generated/inventory.json --out generated/docs
 
 deploy:
 	cargo run -p fabric-cli -- deploy --topology generated/topology.clab.yml

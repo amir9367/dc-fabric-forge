@@ -13,6 +13,7 @@ clab-runner = { path = "../clab-runner" }
 clap.workspace = true
 colored.workspace = true
 dotenvy.workspace = true
+fabric-docs = { path = "../fabric-docs" }
 fabric-model = { path = "../fabric-model" }
 fabric-verifier = { path = "../fabric-verifier" }
 netbox-client = { path = "../netbox-client" }
