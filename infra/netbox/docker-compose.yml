@@ -1,0 +1,77 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file:
+      - env/postgres.env
+    volumes:
+      - netbox-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U netbox -d netbox"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    command: >
+      sh -c 'valkey-server --appendonly yes --requirepass "$$VALKEY_PASSWORD"'
+    env_file:
+      - env/valkey.env
+    volumes:
+      - netbox-valkey-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -a \"$$VALKEY_PASSWORD\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  netbox:
+    image: netboxcommunity/netbox:v4.2
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    env_file:
+      - env/netbox.env
+    ports:
+      - "127.0.0.1:8000:8080"
+    volumes:
+      - ./configuration/extra.py:/etc/netbox/config/extra.py:ro
+      - netbox-media-files:/opt/netbox/netbox/media
+      - netbox-reports-files:/opt/netbox/netbox/reports
+      - netbox-scripts-files:/opt/netbox/netbox/scripts
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/login/"]
+      start_period: 90s
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  netbox-worker:
+    image: netboxcommunity/netbox:v4.2
+    restart: unless-stopped
+    command:
+      - /opt/netbox/venv/bin/python
+      - /opt/netbox/netbox/manage.py
+      - rqworker
+    depends_on:
+      netbox:
+        condition: service_healthy
+    env_file:
+      - env/netbox.env
+    volumes:
+      - ./configuration/extra.py:/etc/netbox/config/extra.py:ro
+      - netbox-media-files:/opt/netbox/netbox/media
+      - netbox-reports-files:/opt/netbox/netbox/reports
+      - netbox-scripts-files:/opt/netbox/netbox/scripts
+
+volumes:
+  netbox-postgres-data:
+  netbox-valkey-data:
+  netbox-media-files:
+  netbox-reports-files:
+  netbox-scripts-files:

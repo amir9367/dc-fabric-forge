@@ -1,0 +1,17 @@
+[package]
+name = "fabric-verifier"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+clab-runner = { path = "../clab-runner" }
+colored.workspace = true
+comfy-table.workspace = true
+fabric-model = { path = "../fabric-model" }
+serde.workspace = true
+srl-client = { path = "../srl-client" }
+tokio.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+wiremock.workspace = true

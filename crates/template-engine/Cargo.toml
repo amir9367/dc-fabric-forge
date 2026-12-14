@@ -1,0 +1,17 @@
+[package]
+name = "template-engine"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+fabric-model = { path = "../fabric-model" }
+hex.workspace = true
+minijinja.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+similar.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "netbox-client"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+fabric-model = { path = "../fabric-model" }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+wiremock.workspace = true

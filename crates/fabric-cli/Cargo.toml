@@ -1,0 +1,28 @@
+[package]
+name = "fabric-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "fabric-forge"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clab-runner = { path = "../clab-runner" }
+clap.workspace = true
+colored.workspace = true
+dotenvy.workspace = true
+fabric-model = { path = "../fabric-model" }
+fabric-verifier = { path = "../fabric-verifier" }
+netbox-client = { path = "../netbox-client" }
+serde_json.workspace = true
+srl-client = { path = "../srl-client" }
+template-engine = { path = "../template-engine" }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+wiremock.workspace = true

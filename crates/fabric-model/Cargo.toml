@@ -1,0 +1,10 @@
+[package]
+name = "fabric-model"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ipnet.workspace = true
+serde.workspace = true
+serde_yaml.workspace = true
+thiserror.workspace = true
