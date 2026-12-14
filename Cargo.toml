@@ -4,6 +4,7 @@ members = [
     "crates/fabric-model",
     "crates/netbox-client",
     "crates/template-engine",
+    "crates/fabric-docs",
     "crates/srl-client",
     "crates/clab-runner",
     "crates/fabric-verifier",

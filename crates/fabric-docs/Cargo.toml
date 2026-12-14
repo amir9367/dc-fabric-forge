@@ -1,0 +1,8 @@
+[package]
+name = "fabric-docs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+fabric-model = { path = "../fabric-model" }
+thiserror.workspace = true
