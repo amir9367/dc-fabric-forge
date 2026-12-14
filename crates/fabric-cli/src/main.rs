@@ -146,6 +146,13 @@ enum Commands {
         #[arg(long, default_value = "generated/backups")]
         out: PathBuf,
     },
+    /// Export live SR Linux operational telemetry in Prometheus exposition format (.prom)
+    ExportMetrics {
+        #[arg(long, default_value = "generated/inventory.json")]
+        inventory: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Destroy the Containerlab topology
     Destroy {
         #[arg(long, default_value = "generated/topology.clab.yml")]
@@ -436,6 +443,31 @@ async fn main() -> Result<()> {
                 count,
                 out.display()
             );
+        }
+
+        Commands::ExportMetrics { inventory, out } => {
+            let topo = load_inventory(inventory)?;
+            let prom = ops::collect_prometheus_metrics(
+                &topo,
+                &cli.srl_username,
+                &cli.srl_password,
+                cli.use_mgmt_ip,
+            )
+            .await?;
+            if let Some(path) = out {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(path, &prom)?;
+                println!(
+                    "{} Exported Prometheus metrics ({} bytes) to '{}'.",
+                    "OK".green().bold(),
+                    prom.len(),
+                    path.display()
+                );
+            } else {
+                print!("{prom}");
+            }
         }
 
         Commands::Destroy { topology } => {

@@ -3,6 +3,7 @@ use colored::Colorize;
 use comfy_table::{presets::UTF8_FULL, Cell, Color, Table};
 use fabric_model::FabricTopology;
 use srl_client::SrlClient;
+use std::fmt::Write;
 use std::path::Path;
 use tokio::task::JoinSet;
 
@@ -162,4 +163,108 @@ pub async fn run_backup(
         );
     }
     Ok(count)
+}
+
+/// Queries live switch telemetry and formats Prometheus text exposition metrics (`.prom`).
+pub async fn collect_prometheus_metrics(
+    topo: &FabricTopology,
+    username: &str,
+    password: &str,
+    use_mgmt_ip: bool,
+) -> Result<String> {
+    let mut set = JoinSet::new();
+
+    for sw in topo.all_switches().cloned() {
+        let user = username.to_string();
+        let pass = password.to_string();
+        set.spawn(async move {
+            let url = sw.jsonrpc_url(use_mgmt_ip);
+            let client = SrlClient::new(&url, &user, &pass)?;
+            let (ver, bgp, ifs, lldp, vnis) = tokio::join!(
+                client.get_version(),
+                client.get_bgp_neighbors(),
+                client.get_interfaces_oper_state(),
+                client.get_lldp_neighbors(),
+                client.get_vxlan_vnis()
+            );
+            Ok::<_, anyhow::Error>((
+                sw,
+                ver.unwrap_or_else(|_| "unknown".into()),
+                bgp.unwrap_or_default(),
+                ifs.unwrap_or_default(),
+                lldp.unwrap_or_default().len(),
+                vnis.unwrap_or_default(),
+            ))
+        });
+    }
+
+    let mut samples = Vec::new();
+    while let Some(res) = set.join_next().await {
+        samples.push(res??);
+    }
+    samples.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+
+    let mut out = String::new();
+    let _ = writeln!(out, "# HELP fabric_switch_info Metadata for managed Nokia SR Linux switches.");
+    let _ = writeln!(out, "# TYPE fabric_switch_info gauge");
+    for (sw, ver, _, _, _, _) in &samples {
+        let _ = writeln!(
+            out,
+            r#"fabric_switch_info{{site="{}",switch="{}",role="{:?}",asn="{}",version="{}"}} 1"#,
+            topo.site_slug, sw.name, sw.role, sw.asn, ver
+        );
+    }
+
+    let _ = writeln!(out, "# HELP fabric_bgp_session_established 1 if BGP neighbor session is established, 0 otherwise.");
+    let _ = writeln!(out, "# TYPE fabric_bgp_session_established gauge");
+    for (sw, _, bgp, _, _, _) in &samples {
+        for peer in bgp {
+            let val = if peer.session_state == "established" { 1 } else { 0 };
+            let grp = peer.peer_group.as_deref().unwrap_or("default");
+            let _ = writeln!(
+                out,
+                r#"fabric_bgp_session_established{{site="{}",switch="{}",peer="{}",group="{}"}} {}"#,
+                topo.site_slug, sw.name, peer.peer_address, grp, val
+            );
+        }
+    }
+
+    let _ = writeln!(out, "# HELP fabric_interface_oper_up 1 if switch interface oper-state is up, 0 otherwise.");
+    let _ = writeln!(out, "# TYPE fabric_interface_oper_up gauge");
+    for (sw, _, _, ifs, _, _) in &samples {
+        let mut names: Vec<&String> = ifs.keys().collect();
+        names.sort();
+        for name in names {
+            let val = if ifs[name] == "up" { 1 } else { 0 };
+            let _ = writeln!(
+                out,
+                r#"fabric_interface_oper_up{{site="{}",switch="{}",interface="{}"}} {}"#,
+                topo.site_slug, sw.name, name, val
+            );
+        }
+    }
+
+    let _ = writeln!(out, "# HELP fabric_lldp_neighbors_total Total discovered LLDP neighbors on a switch.");
+    let _ = writeln!(out, "# TYPE fabric_lldp_neighbors_total gauge");
+    for (sw, _, _, _, lldp_count, _) in &samples {
+        let _ = writeln!(
+            out,
+            r#"fabric_lldp_neighbors_total{{site="{}",switch="{}"}} {}"#,
+            topo.site_slug, sw.name, lldp_count
+        );
+    }
+
+    let _ = writeln!(out, "# HELP fabric_vxlan_vni_configured Configured VXLAN VNI presence indicator.");
+    let _ = writeln!(out, "# TYPE fabric_vxlan_vni_configured gauge");
+    for (sw, _, _, _, _, vnis) in &samples {
+        for vni in vnis {
+            let _ = writeln!(
+                out,
+                r#"fabric_vxlan_vni_configured{{site="{}",switch="{}",vni="{}"}} 1"#,
+                topo.site_slug, sw.name, vni
+            );
+        }
+    }
+
+    Ok(out)
 }
