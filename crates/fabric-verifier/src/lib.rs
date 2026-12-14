@@ -32,6 +32,7 @@ pub struct VerifyOptions {
     pub srl_password: String,
     pub use_mgmt_ip: bool,
     pub skip_data_plane: bool,
+    pub wait_converge_secs: u64,
 }
 
 impl VerificationReport {
@@ -96,19 +97,27 @@ impl VerificationReport {
     }
 }
 
-/// Executes all control-plane, data-plane, and SoT drift checks concurrently.
+/// Executes all control-plane, data-plane, and SoT drift checks.
+/// If `opts.wait_converge_secs > 0`, polls control-plane checks until all BGP underlay/EVPN
+/// sessions and interfaces converge (or the deadline expires) before running data-plane probes.
 pub async fn run_full_verification(
     topo: &FabricTopology,
     clab: &ClabRunner,
     opts: &VerifyOptions,
 ) -> VerificationReport {
-    let mut checks = Vec::new();
+    let deadline =
+        tokio::time::Instant::now() + std::time::Duration::from_secs(opts.wait_converge_secs);
 
-    let (cp_checks, drift_checks) = tokio::join!(
-        control_plane::verify_control_plane(topo, opts),
-        drift::verify_sot_drift(topo, opts)
-    );
-    checks.extend(cp_checks);
+    let cp_checks = loop {
+        let checks = control_plane::verify_control_plane(topo, opts).await;
+        if checks.iter().all(|c| c.passed) || tokio::time::Instant::now() >= deadline {
+            break checks;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    };
+
+    let mut checks = cp_checks;
+    let drift_checks = drift::verify_sot_drift(topo, opts).await;
     checks.extend(drift_checks);
 
     if !opts.skip_data_plane {

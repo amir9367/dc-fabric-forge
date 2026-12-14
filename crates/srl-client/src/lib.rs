@@ -230,8 +230,14 @@ impl SrlClient {
             return Ok(map);
         };
         let list = root
-            .get("interface")
+            .get("srl_nokia-interfaces:interface")
+            .or_else(|| root.get("interface"))
             .and_then(|v| v.as_array())
+            .or_else(|| {
+                root.as_object().and_then(|obj| {
+                    obj.values().find_map(|v| v.as_array())
+                })
+            })
             .or_else(|| root.as_array())
             .cloned()
             .unwrap_or_default();
@@ -334,5 +340,31 @@ mod tests {
         assert_eq!(peers[0].peer_address, "172.16.1.0");
         assert_eq!(peers[0].session_state, "established");
         assert_eq!(peers[1].peer_group.as_deref(), Some("overlay-evpn"));
+    }
+
+    #[tokio::test]
+    async fn parses_module_prefixed_srl_interfaces_state() {
+        let server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/jsonrpc"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": [{
+                    "srl_nokia-interfaces:interface": [
+                        { "name": "system0", "oper-state": "up" },
+                        { "name": "ethernet-1/1", "oper-state": "up" }
+                    ]
+                }]
+            })))
+            .mount(&server)
+            .await;
+
+        let client = SrlClient::new(format!("{}/jsonrpc", server.uri()), "admin", "NokiaSrl1!")
+            .unwrap();
+        let ifs = client.get_interfaces_oper_state().await.unwrap();
+        assert_eq!(ifs.get("system0").map(String::as_str), Some("up"));
+        assert_eq!(ifs.get("ethernet-1/1").map(String::as_str), Some("up"));
     }
 }

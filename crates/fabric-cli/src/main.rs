@@ -113,6 +113,8 @@ enum Commands {
         from_netbox: bool,
         #[arg(long, default_value_t = false)]
         skip_data_plane: bool,
+        #[arg(long, default_value_t = 90)]
+        wait_converge_secs: u64,
         #[arg(long)]
         json: Option<PathBuf>,
     },
@@ -304,6 +306,7 @@ async fn main() -> Result<()> {
             inventory,
             from_netbox,
             skip_data_plane,
+            wait_converge_secs,
             json,
         } => {
             let topo = if *from_netbox {
@@ -325,6 +328,7 @@ async fn main() -> Result<()> {
                 srl_password: cli.srl_password.clone(),
                 use_mgmt_ip: cli.use_mgmt_ip,
                 skip_data_plane: *skip_data_plane,
+                wait_converge_secs: *wait_converge_secs,
             };
 
             let report = run_full_verification(&topo, &runner, &opts).await;

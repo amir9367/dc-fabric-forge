@@ -175,6 +175,7 @@ mod tests {
             srl_password: "NokiaSrl1!".into(),
             use_mgmt_ip: false,
             skip_data_plane: true,
+            wait_converge_secs: 0,
         };
 
         let results = check_switch_drift(&leaf, &expected, &opts).await;

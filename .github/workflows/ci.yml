@@ -142,13 +142,11 @@ jobs:
             --inventory generated/inventory.json \
             --wait-secs 180
 
-      - name: Allow BGP underlay & EVPN overlay convergence
-        run: sleep 25
-
       - name: Run automated control-plane, data-plane & SoT drift verification
         run: |
-          sudo -E ./bin/fabric-forge verify \
+          sudo ./bin/fabric-forge verify \
             --inventory generated/inventory.json \
+            --wait-converge-secs 120 \
             --json generated/verify-report.json
 
       - name: Debug SR Linux state on failure
