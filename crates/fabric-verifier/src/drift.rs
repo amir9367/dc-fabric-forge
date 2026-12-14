@@ -16,7 +16,8 @@ pub async fn verify_sot_drift(topo: &FabricTopology, opts: &VerifyOptions) -> Ve
     }
 
     let mut set: JoinSet<Vec<CheckResult>> = JoinSet::new();
-    for sw in topo.all_switches().cloned() {
+    for sw in topo.all_switches() {
+        let sw = sw.clone();
         let opts = opts.clone();
         let expected_vnis = expected_vnis.clone();
         set.spawn(async move { check_switch_drift(&sw, &expected_vnis, &opts).await });

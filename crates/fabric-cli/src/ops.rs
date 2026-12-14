@@ -28,7 +28,8 @@ pub async fn run_status(
 ) -> Result<()> {
     let mut set = JoinSet::new();
 
-    for sw in topo.all_switches().cloned() {
+    for sw in topo.all_switches() {
+        let sw = sw.clone();
         let user = username.to_string();
         let pass = password.to_string();
         set.spawn(async move {
@@ -137,7 +138,8 @@ pub async fn run_backup(
         .with_context(|| format!("failed to create backup directory '{}'", out_dir.display()))?;
 
     let mut set = JoinSet::new();
-    for sw in topo.all_switches().cloned() {
+    for sw in topo.all_switches() {
+        let sw = sw.clone();
         let user = username.to_string();
         let pass = password.to_string();
         let out_path = out_dir.join(format!("{}.json", sw.name));
@@ -174,7 +176,8 @@ pub async fn collect_prometheus_metrics(
 ) -> Result<String> {
     let mut set = JoinSet::new();
 
-    for sw in topo.all_switches().cloned() {
+    for sw in topo.all_switches() {
+        let sw = sw.clone();
         let user = username.to_string();
         let pass = password.to_string();
         set.spawn(async move {

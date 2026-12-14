@@ -293,7 +293,8 @@ async fn main() -> Result<()> {
                     topo.spines.len() + topo.leafs.len()
                 );
                 let mut set = JoinSet::new();
-                for sw in topo.all_switches().cloned() {
+                for sw in topo.all_switches() {
+                    let sw = sw.clone();
                     let url = sw.jsonrpc_url(cli.use_mgmt_ip);
                     let user = cli.srl_username.clone();
                     let pass = cli.srl_password.clone();
@@ -319,7 +320,8 @@ async fn main() -> Result<()> {
                 })?)?;
 
             let mut set = JoinSet::new();
-            for sw in topo.all_switches().cloned() {
+            for sw in topo.all_switches() {
+                let sw = sw.clone();
                 let cfg_path = out.join("configs").join(format!("{}.cfg", sw.name));
                 let cfg_text = std::fs::read_to_string(&cfg_path)
                     .with_context(|| format!("missing config '{}'", cfg_path.display()))?;

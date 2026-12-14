@@ -10,7 +10,8 @@ pub async fn verify_control_plane(
 ) -> Vec<CheckResult> {
     let mut set: JoinSet<Vec<CheckResult>> = JoinSet::new();
 
-    for sw in topo.all_switches().cloned() {
+    for sw in topo.all_switches() {
+        let sw = sw.clone();
         let opts = opts.clone();
         set.spawn(async move { verify_switch(&sw, &opts).await });
     }
