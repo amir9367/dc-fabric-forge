@@ -127,7 +127,7 @@ jobs:
 
       - name: Install Containerlab
         run: |
-          curl -sL https://get.containerlab.dev | sudo bash -s "install"
+          curl -sL https://get.containerlab.dev | sudo bash
           containerlab version
 
       - name: Pre-pull Nokia SR Linux and Linux host images
