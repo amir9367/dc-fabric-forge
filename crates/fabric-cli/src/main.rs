@@ -1,3 +1,4 @@
+mod chaos;
 mod ops;
 
 use anyhow::{bail, Context, Result};
@@ -152,6 +153,15 @@ enum Commands {
         inventory: PathBuf,
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Run an automated Spine Failover Chaos Drill (disable spine uplinks -> verify ECMP failover -> restore)
+    Chaos {
+        #[arg(long, default_value = "generated/inventory.json")]
+        inventory: PathBuf,
+        #[arg(long, default_value = "spine-02")]
+        spine: String,
+        #[arg(long, default_value_t = 10)]
+        settle_secs: u64,
     },
     /// Destroy the Containerlab topology
     Destroy {
@@ -468,6 +478,25 @@ async fn main() -> Result<()> {
             } else {
                 print!("{prom}");
             }
+        }
+
+        Commands::Chaos {
+            inventory,
+            spine,
+            settle_secs,
+        } => {
+            let topo = load_inventory(inventory)?;
+            let runner = ClabRunner::new(cli.wsl_distro.clone(), cli.sudo);
+            chaos::run_spine_failover_drill(
+                &topo,
+                &runner,
+                spine,
+                *settle_secs,
+                &cli.srl_username,
+                &cli.srl_password,
+                cli.use_mgmt_ip,
+            )
+            .await?;
         }
 
         Commands::Destroy { topology } => {
