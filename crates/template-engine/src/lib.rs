@@ -365,6 +365,8 @@ mod tests {
         assert!(clab.contains("[\"spine-01:e1-1\", \"leaf-01:e1-1\"]"));
 
         let spine = &bundle.files["configs/spine-01.cfg"];
+        assert!(spine.contains("set / system lldp admin-state enable"));
+        assert!(spine.contains("set / system lldp interface ethernet-1/1 admin-state enable"));
         assert!(spine.contains("route-reflector client true"));
         assert!(spine.contains("export-policy [ export-underlay ]"));
         assert!(spine.contains("neighbor 172.16.1.1 peer-as 65201"));

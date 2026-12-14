@@ -4,6 +4,7 @@
 set / system information location "{{ topo.site_name }}"
 set / system json-rpc-server admin-state enable
 set / system json-rpc-server network-instance mgmt http admin-state enable
+set / system lldp admin-state enable
 
 # ==============================================================================
 # 1. System Loopback (Router-ID & EVPN RR Cluster-ID)
@@ -22,6 +23,7 @@ set / interface {{ peer.local_interface }} description "to {{ peer.peer_name }}:
 set / interface {{ peer.local_interface }} subinterface 0 admin-state enable
 set / interface {{ peer.local_interface }} subinterface 0 ipv4 admin-state enable
 set / interface {{ peer.local_interface }} subinterface 0 ipv4 address {{ peer.local_ip_cidr }}
+set / system lldp interface {{ peer.local_interface }} admin-state enable
 {% endfor %}
 
 # ==============================================================================
