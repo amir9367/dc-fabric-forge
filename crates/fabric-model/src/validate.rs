@@ -59,6 +59,20 @@ pub enum ValidationError {
     OrphanedAccessVlan { leaf: String, intf: String, vid: u16 },
     #[error("host '{host}' references unknown VLAN {vid}")]
     OrphanedHostVlan { host: String, vid: u16 },
+    #[error("ASN {asn} on '{context}' is outside RFC 6996 private ASN ranges (64512..=65534 or 4200000000..=4294967294)")]
+    NonPrivateAsn { context: String, asn: u32 },
+    #[error("VNI {vni} on '{context}' is outside valid 24-bit VXLAN range (1..=16777215)")]
+    InvalidVniRange { context: String, vni: u32 },
+    #[error("invalid anycast gateway MAC address '{mac}': expected colon-separated 6-octet unicast MAC")]
+    InvalidAnycastMac { mac: String },
+    #[error("overlapping tenant subnets within VRF '{vrf}': '{first}' ({first_cidr}) overlaps '{second}' ({second_cidr})")]
+    OverlappingTenantSubnet {
+        vrf: String,
+        first: String,
+        first_cidr: String,
+        second: String,
+        second_cidr: String,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -83,12 +97,31 @@ pub fn validate_topology(topo: &FabricTopology) -> ValidationReport {
         errors.push(ValidationError::NoLeafs);
     }
 
+    // 0. Global fabric policy checks (private overlay ASN & unicast Anycast GW MAC)
+    if !is_private_asn(topo.overlay_asn) {
+        errors.push(ValidationError::NonPrivateAsn {
+            context: "fabric.overlay_asn".into(),
+            asn: topo.overlay_asn,
+        });
+    }
+    if !is_valid_unicast_mac(&topo.anycast_gw_mac) {
+        errors.push(ValidationError::InvalidAnycastMac {
+            mac: topo.anycast_gw_mac.clone(),
+        });
+    }
+
     // 1. Check unique router IDs, management IPs, and JSON-RPC ports
     let mut router_ids: HashMap<&str, &str> = HashMap::new();
     let mut mgmt_ips: HashMap<&str, &str> = HashMap::new();
     let mut jsonrpc_ports: HashMap<u16, &str> = HashMap::new();
 
     for sw in topo.all_switches() {
+        if !is_private_asn(sw.asn) {
+            errors.push(ValidationError::NonPrivateAsn {
+                context: sw.name.clone(),
+                asn: sw.asn,
+            });
+        }
         if let Err(e) = sw.system0_ip.parse::<Ipv4Net>() {
             errors.push(ValidationError::InvalidCidr {
                 context: format!("{}:system0", sw.name),
@@ -185,6 +218,12 @@ pub fn validate_topology(topo: &FabricTopology) -> ValidationReport {
     let mut vnis: HashMap<u32, String> = HashMap::new();
     let mut vlans: HashMap<u16, String> = HashMap::new();
     for tenant in &topo.tenants {
+        if tenant.l3_vni == 0 || tenant.l3_vni > 16_777_215 {
+            errors.push(ValidationError::InvalidVniRange {
+                context: format!("ip-vrf:{}", tenant.name),
+                vni: tenant.l3_vni,
+            });
+        }
         if let Some(prev) = vnis.insert(tenant.l3_vni, format!("ip-vrf:{}", tenant.name)) {
             errors.push(ValidationError::DuplicateVni {
                 vni: tenant.l3_vni,
@@ -192,7 +231,14 @@ pub fn validate_topology(topo: &FabricTopology) -> ValidationReport {
                 second: format!("ip-vrf:{}", tenant.name),
             });
         }
+        let mut parsed_subnets: Vec<(&str, Ipv4Net)> = Vec::new();
         for mvrf in &tenant.mac_vrfs {
+            if mvrf.l2_vni == 0 || mvrf.l2_vni > 16_777_215 {
+                errors.push(ValidationError::InvalidVniRange {
+                    context: format!("mac-vrf:{}", mvrf.name),
+                    vni: mvrf.l2_vni,
+                });
+            }
             if let Some(prev) = vnis.insert(mvrf.l2_vni, format!("mac-vrf:{}", mvrf.name)) {
                 errors.push(ValidationError::DuplicateVni {
                     vni: mvrf.l2_vni,
@@ -206,6 +252,20 @@ pub fn validate_topology(topo: &FabricTopology) -> ValidationReport {
                     first: prev,
                     second: mvrf.name.clone(),
                 });
+            }
+            if let Ok(net) = mvrf.subnet.parse::<Ipv4Net>() {
+                for (prev_name, prev_net) in &parsed_subnets {
+                    if prev_net.contains(&net) || net.contains(prev_net) {
+                        errors.push(ValidationError::OverlappingTenantSubnet {
+                            vrf: tenant.name.clone(),
+                            first: (*prev_name).to_string(),
+                            first_cidr: prev_net.to_string(),
+                            second: mvrf.name.clone(),
+                            second_cidr: net.to_string(),
+                        });
+                    }
+                }
+                parsed_subnets.push((&mvrf.name, net));
             }
             if let Err(e) = mvrf.anycast_gw_cidr.parse::<Ipv4Net>() {
                 errors.push(ValidationError::InvalidCidr {
@@ -239,6 +299,29 @@ pub fn validate_topology(topo: &FabricTopology) -> ValidationReport {
     }
 
     ValidationReport { errors }
+}
+
+fn is_private_asn(asn: u32) -> bool {
+    (64512..=65534).contains(&asn) || (4_200_000_000..=4_294_967_294).contains(&asn)
+}
+
+fn is_valid_unicast_mac(mac: &str) -> bool {
+    let parts: Vec<&str> = mac.split(':').collect();
+    if parts.len() != 6 {
+        return false;
+    }
+    let mut octets = [0u8; 6];
+    for (i, part) in parts.iter().enumerate() {
+        if part.len() != 2 {
+            return false;
+        }
+        let Ok(byte) = u8::from_str_radix(part, 16) else {
+            return false;
+        };
+        octets[i] = byte;
+    }
+    // Reject multicast (LSB of first octet == 1) and all-zero MACs
+    (octets[0] & 0x01) == 0 && octets.iter().any(|&b| b != 0)
 }
 
 #[cfg(test)]
@@ -390,5 +473,47 @@ mod tests {
             .errors
             .iter()
             .any(|e| matches!(e, ValidationError::DuplicateVni { vni: 50001, .. })));
+    }
+
+    #[test]
+    fn detects_non_private_asn_invalid_mac_and_vni_overflow() {
+        let mut topo = sample_valid_topology();
+        topo.spines[0].asn = 15169; // public ASN
+        topo.anycast_gw_mac = "01:00:5e:00:01:01".into(); // multicast MAC
+        topo.tenants[0].l3_vni = 20_000_000; // > 24-bit VXLAN limit
+        let report = validate_topology(&topo);
+        assert!(report
+            .errors
+            .iter()
+            .any(|e| matches!(e, ValidationError::NonPrivateAsn { asn: 15169, .. })));
+        assert!(report
+            .errors
+            .iter()
+            .any(|e| matches!(e, ValidationError::InvalidAnycastMac { .. })));
+        assert!(report
+            .errors
+            .iter()
+            .any(|e| matches!(e, ValidationError::InvalidVniRange { vni: 20_000_000, .. })));
+    }
+
+    #[test]
+    fn detects_overlapping_tenant_subnets() {
+        let mut topo = sample_valid_topology();
+        topo.tenants[0].mac_vrfs.push(MacVrf {
+            name: "bd-vlan11".into(),
+            vlan_vid: 11,
+            vlan_name: "vlan-11".into(),
+            l2_vni: 10011,
+            evi: 11,
+            route_target: "65000:11".into(),
+            subnet: "10.10.10.128/25".into(), // overlaps 10.10.10.0/24
+            anycast_gw_cidr: "10.10.10.254/25".into(),
+            anycast_gw_ip: "10.10.10.254".into(),
+        });
+        let report = validate_topology(&topo);
+        assert!(report
+            .errors
+            .iter()
+            .any(|e| matches!(e, ValidationError::OverlappingTenantSubnet { .. })));
     }
 }
