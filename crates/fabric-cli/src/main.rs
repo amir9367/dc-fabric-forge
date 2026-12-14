@@ -139,6 +139,13 @@ enum Commands {
         #[arg(long, default_value = "generated/inventory.json")]
         inventory: PathBuf,
     },
+    /// Concurrently snapshot running JSON configs from all live SR Linux switches
+    Backup {
+        #[arg(long, default_value = "generated/inventory.json")]
+        inventory: PathBuf,
+        #[arg(long, default_value = "generated/backups")]
+        out: PathBuf,
+    },
     /// Destroy the Containerlab topology
     Destroy {
         #[arg(long, default_value = "generated/topology.clab.yml")]
@@ -411,6 +418,24 @@ async fn main() -> Result<()> {
         Commands::Status { inventory } => {
             let topo = load_inventory(inventory)?;
             ops::run_status(&topo, &cli.srl_username, &cli.srl_password, cli.use_mgmt_ip).await?;
+        }
+
+        Commands::Backup { inventory, out } => {
+            let topo = load_inventory(inventory)?;
+            let count = ops::run_backup(
+                &topo,
+                out,
+                &cli.srl_username,
+                &cli.srl_password,
+                cli.use_mgmt_ip,
+            )
+            .await?;
+            println!(
+                "{} Backed up {} switch running configs into '{}'.",
+                "OK".green().bold(),
+                count,
+                out.display()
+            );
         }
 
         Commands::Destroy { topology } => {

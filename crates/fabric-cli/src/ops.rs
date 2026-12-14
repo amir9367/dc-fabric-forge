@@ -1,7 +1,9 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
+use colored::Colorize;
 use comfy_table::{presets::UTF8_FULL, Cell, Color, Table};
 use fabric_model::FabricTopology;
 use srl_client::SrlClient;
+use std::path::Path;
 use tokio::task::JoinSet;
 
 pub struct SwitchStatusRow {
@@ -119,4 +121,45 @@ pub async fn run_status(
 
     println!("{table}");
     Ok(())
+}
+
+/// Concurrently pulls the full JSON running configuration from all SR Linux switches
+/// and saves deterministic snapshots into `out_dir/<switch>.json`.
+pub async fn run_backup(
+    topo: &FabricTopology,
+    out_dir: &Path,
+    username: &str,
+    password: &str,
+    use_mgmt_ip: bool,
+) -> Result<usize> {
+    std::fs::create_dir_all(out_dir)
+        .with_context(|| format!("failed to create backup directory '{}'", out_dir.display()))?;
+
+    let mut set = JoinSet::new();
+    for sw in topo.all_switches().cloned() {
+        let user = username.to_string();
+        let pass = password.to_string();
+        let out_path = out_dir.join(format!("{}.json", sw.name));
+        set.spawn(async move {
+            let url = sw.jsonrpc_url(use_mgmt_ip);
+            let client = SrlClient::new(&url, &user, &pass)?;
+            let running = client.get_full_running_config().await?;
+            let pretty = serde_json::to_string_pretty(&running)?;
+            std::fs::write(&out_path, format!("{pretty}\n"))?;
+            Ok::<(String, usize), anyhow::Error>((sw.name, pretty.len()))
+        });
+    }
+
+    let mut count = 0usize;
+    while let Some(res) = set.join_next().await {
+        let (name, bytes) = res??;
+        count += 1;
+        println!(
+            "  {} backed up {} running config ({} bytes)",
+            "BACKUP".green().bold(),
+            name,
+            bytes
+        );
+    }
+    Ok(count)
 }
