@@ -12,6 +12,7 @@ anyhow.workspace = true
 clab-runner = { path = "../clab-runner" }
 clap.workspace = true
 colored.workspace = true
+comfy-table.workspace = true
 dotenvy.workspace = true
 fabric-docs = { path = "../fabric-docs" }
 fabric-model = { path = "../fabric-model" }

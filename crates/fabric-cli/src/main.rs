@@ -1,3 +1,5 @@
+mod ops;
+
 use anyhow::{bail, Context, Result};
 use clab_runner::ClabRunner;
 use clap::{Parser, Subcommand};
@@ -131,6 +133,11 @@ enum Commands {
         from_netbox: bool,
         #[arg(long, default_value = "generated/docs")]
         out: PathBuf,
+    },
+    /// Display live operational status dashboard across all SR Linux switches
+    Status {
+        #[arg(long, default_value = "generated/inventory.json")]
+        inventory: PathBuf,
     },
     /// Destroy the Containerlab topology
     Destroy {
@@ -401,6 +408,11 @@ async fn main() -> Result<()> {
             }
         }
 
+        Commands::Status { inventory } => {
+            let topo = load_inventory(inventory)?;
+            ops::run_status(&topo, &cli.srl_username, &cli.srl_password, cli.use_mgmt_ip).await?;
+        }
+
         Commands::Destroy { topology } => {
             let runner = ClabRunner::new(cli.wsl_distro.clone(), cli.sudo);
             let out = runner.destroy(topology, true).await?;
@@ -410,4 +422,14 @@ async fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+fn load_inventory(path: &PathBuf) -> Result<FabricTopology> {
+    let raw = std::fs::read_to_string(path).with_context(|| {
+        format!(
+            "failed to read '{}' — run `fabric-forge render` first",
+            path.display()
+        )
+    })?;
+    Ok(serde_json::from_str(&raw)?)
 }
